@@ -39,9 +39,10 @@ sudo dnf install epubworm
 ```
 
 ## Homebrew
-Tap this repository and install the latest source build:
+Tap this repository, trust the tap, and install the latest source build:
 ```bash
 brew tap xinghao-wu/epubworm https://github.com/xinghao-wu/epubworm
+brew trust xinghao-wu/epubworm
 brew install --HEAD xinghao-wu/epubworm/epubworm
 ```
 
