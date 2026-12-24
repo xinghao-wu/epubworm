@@ -325,7 +325,7 @@ auto parseContentElemImpl(const XMLElement* parent, std::string& out,
                           const fs::path& chapterAbs,
                           const Stylesheet& stylesheet,
                           TextAlignment inheritedAlignment, TextStyle style,
-                          bool insideTableCell) -> void;
+                          bool insidePre, bool insideTableCell) -> void;
 } // namespace
 
 auto getOPFRel(const fs::path& epubRootAbs) -> fs::path {
@@ -461,14 +461,24 @@ auto parseContentElemImpl(const XMLElement* parent, std::string& out,
                           const fs::path& chapterAbs,
                           const Stylesheet& stylesheet,
                           TextAlignment inheritedAlignment, TextStyle style,
-                          bool insideTableCell) -> void {
+                          bool insidePre, bool insideTableCell) -> void {
   for (const XMLNode* childNode{parent->FirstChild()}; childNode != nullptr;
        childNode = childNode->NextSibling()) {
     if (const XMLText* childText = childNode->ToText()) {
-      out += childText->Value();
+      if (insidePre || childText->CData()) {
+        out += childText->Value();
+      }
+      else {
+        const std::string_view value{childText->Value()};
+        if (std::ranges::any_of(
+                value, [](char ch) -> bool { return !isHTMLWhitespace(ch); })) {
+          out += value;
+        }
+      }
     }
     if (const XMLElement* childElem = childNode->ToElement()) {
       const std::string_view name{childElem->Name()};
+      const bool childInsidePre{insidePre || name == "pre"};
       const CSSDeclarations css{resolveCSS(stylesheet, childElem)};
       const TextAlignment childAlignment{
           getElementAlignment(childElem, inheritedAlignment, css)};
@@ -483,7 +493,8 @@ auto parseContentElemImpl(const XMLElement* parent, std::string& out,
         childStyle = applyCSSStyle(childStyle, css);
         appendStyled(out, style, childStyle, [&]() -> void {
           parseContentElemImpl(childElem, out, chapterAbs, stylesheet,
-                               childAlignment, childStyle, insideTableCell);
+                               childAlignment, childStyle, childInsidePre,
+                               insideTableCell);
         });
       }
       else if (name == "i" || name == "em") {
@@ -492,7 +503,8 @@ auto parseContentElemImpl(const XMLElement* parent, std::string& out,
         childStyle = applyCSSStyle(childStyle, css);
         appendStyled(out, style, childStyle, [&]() -> void {
           parseContentElemImpl(childElem, out, chapterAbs, stylesheet,
-                               childAlignment, childStyle, insideTableCell);
+                               childAlignment, childStyle, childInsidePre,
+                               insideTableCell);
         });
       }
       else if (name == "code") {
@@ -501,7 +513,8 @@ auto parseContentElemImpl(const XMLElement* parent, std::string& out,
         childStyle = applyCSSStyle(childStyle, css);
         appendStyled(out, style, childStyle, [&]() -> void {
           parseContentElemImpl(childElem, out, chapterAbs, stylesheet,
-                               childAlignment, childStyle, insideTableCell);
+                               childAlignment, childStyle, childInsidePre,
+                               insideTableCell);
         });
       }
       else if (name == "br") {
@@ -529,7 +542,7 @@ auto parseContentElemImpl(const XMLElement* parent, std::string& out,
         out += centerAlignBegin;
         appendStyleTransition(out, style, childStyle);
         parseContentElemImpl(childElem, out, chapterAbs, stylesheet,
-                             TextAlignment::center, childStyle,
+                             TextAlignment::center, childStyle, childInsidePre,
                              insideTableCell);
         appendStyleTransition(out, childStyle, style);
         out += centerAlignEnd;
@@ -551,7 +564,8 @@ auto parseContentElemImpl(const XMLElement* parent, std::string& out,
           appendStyleTransition(out, style, childStyle);
           const std::size_t contentBegin{out.size()};
           parseContentElemImpl(childElem, out, chapterAbs, stylesheet,
-                               childAlignment, childStyle, insideTableCell);
+                               childAlignment, childStyle, childInsidePre,
+                               insideTableCell);
           std::size_t styleEnd{out.size()};
           while (styleEnd > contentBegin
                  && isHTMLWhitespace(out[styleEnd - 1])) {
@@ -564,7 +578,8 @@ auto parseContentElemImpl(const XMLElement* parent, std::string& out,
         else {
           appendStyled(out, style, childStyle, [&]() -> void {
             parseContentElemImpl(childElem, out, chapterAbs, stylesheet,
-                                 childAlignment, childStyle, insideTableCell);
+                                 childAlignment, childStyle, childInsidePre,
+                                 insideTableCell);
           });
         }
         if (markAlignment) {
@@ -577,7 +592,8 @@ auto parseContentElemImpl(const XMLElement* parent, std::string& out,
         appendStyled(out, style, childStyle, [&]() -> void {
           const std::size_t contentBegin{out.size()};
           parseContentElemImpl(childElem, out, chapterAbs, stylesheet,
-                               childAlignment, childStyle, insideTableCell);
+                               childAlignment, childStyle, childInsidePre,
+                               insideTableCell);
           const std::string separator{getTableCellSeparator(childStyle)};
           if (out.size() >= contentBegin + separator.size()
               && out.ends_with(separator)) {
@@ -594,7 +610,8 @@ auto parseContentElemImpl(const XMLElement* parent, std::string& out,
           childStyle = applyCSSStyle(childStyle, css);
           appendStyled(out, style, childStyle, [&]() -> void {
             parseContentElemImpl(childElem, out, chapterAbs, stylesheet,
-                                 childAlignment, childStyle, true);
+                                 childAlignment, childStyle, childInsidePre,
+                                 true);
           });
           out += getTableCellSeparator(style);
         }
@@ -607,7 +624,8 @@ auto parseContentElemImpl(const XMLElement* parent, std::string& out,
         appendAlignmentBegin(out, childAlignment);
         appendStyled(out, style, childStyle, [&]() -> void {
           parseContentElemImpl(childElem, out, chapterAbs, stylesheet,
-                               childAlignment, childStyle, insideTableCell);
+                               childAlignment, childStyle, childInsidePre,
+                               insideTableCell);
         });
         appendAlignmentEnd(out, childAlignment);
       }
@@ -640,7 +658,8 @@ auto parseContentElemImpl(const XMLElement* parent, std::string& out,
         const TextStyle childStyle{applyCSSStyle(style, css)};
         appendStyled(out, style, childStyle, [&]() -> void {
           parseContentElemImpl(childElem, out, chapterAbs, stylesheet,
-                               childAlignment, childStyle, insideTableCell);
+                               childAlignment, childStyle, childInsidePre,
+                               insideTableCell);
         });
       }
 
@@ -658,7 +677,7 @@ auto parseContentElem(const XMLElement* parent, std::string& out,
   parseContentElemImpl(parent, out, chapterAbs, stylesheet,
                        getElementAlignment(parent, TextAlignment::left,
                                            resolveCSS(stylesheet, parent)),
-                       {}, false);
+                       {}, false, false);
 }
 
 namespace {

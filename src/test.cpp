@@ -1245,6 +1245,56 @@ auto contentAlignment() -> void {
   assert(getOccurrences<std::string_view>(trailingWhitespacePreParsed, "\n")
          == 4);
 
+  XMLDocument preWhitespace{};
+  assert(preWhitespace.Parse("<body><pre><span>line1</span>\n  "
+                             "<span>line2</span>\n  "
+                             "<span>line3</span></pre></body>")
+         == XML_SUCCESS);
+  std::string preWhitespaceParsed{};
+  ::parseContentElem(preWhitespace.FirstChildElement("body"),
+                     preWhitespaceParsed, {});
+  assert(preWhitespaceParsed
+         == "\n\n" + esc + greenFG + "line1\n  line2\n  line3" + esc + resetFG
+                + "\n\n");
+
+  XMLDocument preStyledWhitespace{};
+  assert(preStyledWhitespace.Parse(
+             "<body><pre><strong>int</strong> <strong>main</strong>() {\n"
+             "  <strong>return</strong> <strong>0</strong>;\n"
+             "}</pre></body>")
+         == XML_SUCCESS);
+  std::string preStyledWhitespaceParsed{};
+  ::parseContentElem(preStyledWhitespace.FirstChildElement("body"),
+                     preStyledWhitespaceParsed, {});
+  assert(preStyledWhitespaceParsed
+         == "\n\n" + esc + greenFG + esc + bold + "int" + esc + resetBold + " "
+                + esc + bold + "main" + esc + resetBold + "() {\n  " + esc
+                + bold + "return" + esc + resetBold + " " + esc + bold + "0"
+                + esc + resetBold + ";\n}" + esc + resetFG + "\n\n");
+
+  XMLDocument preCRLF{};
+  assert(preCRLF.Parse("<body><pre>line1\r\n  line2\n</pre></body>")
+         == XML_SUCCESS);
+  std::string preCRLFParsed{};
+  ::parseContentElem(preCRLF.FirstChildElement("body"), preCRLFParsed, {});
+  assert(preCRLFParsed
+         == "\n\n" + esc + greenFG + "line1\n  line2" + esc + resetFG
+                + "\n\n\n");
+
+  XMLDocument prettyBlockWhitespace{};
+  assert(prettyBlockWhitespace.Parse("<body><p>a</p>\n  <p>b</p>\n</body>")
+         == XML_SUCCESS);
+  std::string prettyBlockWhitespaceParsed{};
+  ::parseContentElem(prettyBlockWhitespace.FirstChildElement("body"),
+                     prettyBlockWhitespaceParsed, {});
+  XMLDocument compactBlockWhitespace{};
+  assert(compactBlockWhitespace.Parse("<body><p>a</p><p>b</p></body>")
+         == XML_SUCCESS);
+  std::string compactBlockWhitespaceParsed{};
+  ::parseContentElem(compactBlockWhitespace.FirstChildElement("body"),
+                     compactBlockWhitespaceParsed, {});
+  assert(prettyBlockWhitespaceParsed == compactBlockWhitespaceParsed);
+
   XMLDocument tableChapter{};
   assert(tableChapter.Parse(
              "<body>before<table><caption>caption</caption>"
