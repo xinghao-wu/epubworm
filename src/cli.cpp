@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 using namespace tinyxml2;
@@ -42,6 +43,7 @@ enum class CliCommand : std::uint8_t {
   none,
   add,
   remove,
+  clearLibrary,
   list,
   open,
   setLineLength,
@@ -99,6 +101,36 @@ auto displayNoEpubsInDir(std::string_view dirPath) -> void {
   std::cout << dirPath << '\n';
 }
 
+auto displayUnmatchedId(std::string_view idPrefix) -> void {
+  boldColorIfTerm(stdout, redFG);
+  std::cout << "No epub matches id hash, or the prefix is ambiguous: ";
+  resetBoldColorIfTerm(stdout);
+  std::cout << idPrefix << '\n';
+}
+
+auto displayDuplicateId(std::string_view idPrefix) -> void {
+  boldColorIfTerm(stdout, redFG);
+  std::cout << "Epub already given for removal: ";
+  resetBoldColorIfTerm(stdout);
+  std::cout << idPrefix << '\n';
+}
+
+// Loads `libraryFileAbs` into `libraryDoc` and returns its `<library>` root.
+auto loadLibraryRoot(XMLDocument& libraryDoc, const fs::path& libraryFileAbs)
+    -> XMLElement* {
+  if (libraryDoc.LoadFile(libraryFileAbs.c_str()) != XML_SUCCESS) {
+    throw std::runtime_error{
+        std::string{"error loading library file: "}
+        + XMLDocument::ErrorIDToName(libraryDoc.ErrorID())};
+  }
+  XMLElement* const libraryRoot{libraryDoc.FirstChildElement("library")};
+  if (libraryRoot == nullptr) {
+    throw std::runtime_error{
+        "root element `<library>` missing in library file"};
+  }
+  return libraryRoot;
+}
+
 auto parseCommand(int argc, char** argv) -> CliCommand {
   if (argc <= 1) {
     return CliCommand::none;
@@ -119,8 +151,13 @@ auto parseCommand(int argc, char** argv) -> CliCommand {
     }
   }
   else if (command == "remove" || command == "rm" || command == "delete") {
-    if (argc == 3) {
+    if (argc >= 3) {
       return CliCommand::remove;
+    }
+  }
+  else if (command == "clearlib") {
+    if (argc == 2) {
+      return CliCommand::clearLibrary;
     }
   }
   else if (command == "list" || command == "ls") {
@@ -237,17 +274,8 @@ auto dispatchCli(int argc, char** argv) -> int {
     }
 
     XMLDocument libraryDoc{};
-    if (libraryDoc.LoadFile(libraryFileAbs.c_str()) != XML_SUCCESS) {
-      throw std::runtime_error{
-          std::string{"error loading library file: "}
-          + XMLDocument::ErrorIDToName(libraryDoc.ErrorID())};
-    }
     const XMLElement* const libraryRoot{
-        libraryDoc.FirstChildElement("library")};
-    if (libraryRoot == nullptr) {
-      throw std::runtime_error{
-          "root element `<library>` missing in library file"};
-    }
+        loadLibraryRoot(libraryDoc, libraryFileAbs)};
 
     for (std::size_t i{0}; i < results.size(); ++i) {
       if (!results[i].has_value()) {
@@ -263,27 +291,74 @@ auto dispatchCli(int argc, char** argv) -> int {
     return 0;
   }
   case CliCommand::remove: {
-    const std::expected<EpubInfo, LibraryUpdateError> removed{
-        deleteFromLibrary(argv[2], shareAbs)};
-    if (!removed.has_value()) {
-      displayError("epub with provided id hash not found, or the prefix "
-                   "is ambiguous");
-      return 1;
+    // Resolve every prefix against the library before removing anything, so
+    // earlier removals can't change what later prefixes match. This library
+    // snapshot is also used to display prefixes as the user saw them.
+    XMLDocument libraryDoc{};
+    XMLElement* const libraryRoot{loadLibraryRoot(libraryDoc, libraryFileAbs)};
+
+    bool anyFailed{false};
+    std::vector<std::string> targetIds{};
+    for (int i{2}; i < argc; ++i) {
+      const XMLElement* const epub{findEpubById(libraryRoot, argv[i])};
+      const char* const id{epub == nullptr ? nullptr : epub->Attribute("id")};
+      if (id == nullptr) {
+        displayUnmatchedId(argv[i]);
+        anyFailed = true;
+      }
+      else if (std::ranges::find(targetIds, id) != targetIds.end()) {
+        displayDuplicateId(argv[i]);
+        anyFailed = true;
+      }
+      else {
+        targetIds.emplace_back(id);
+      }
     }
 
+    std::vector<EpubInfo> removed{};
+    removed.reserve(targetIds.size());
+    std::exception_ptr removeError{};
+    for (const std::string& id : targetIds) {
+      try {
+        std::expected<EpubInfo, LibraryUpdateError> result{
+            deleteFromLibrary(id, shareAbs)};
+        if (!result.has_value()) {
+          displayUnmatchedId(id);
+          anyFailed = true;
+          continue;
+        }
+        removed.emplace_back(std::move(result.value()));
+      }
+      catch (...) {
+        removeError = std::current_exception();
+        break;
+      }
+    }
+
+    for (const EpubInfo& info : removed) {
+      printLibraryUpdate("Removed: ", greenFG, info, libraryRoot);
+    }
+    if (removeError != nullptr) {
+      std::rethrow_exception(removeError);
+    }
+    return anyFailed ? 1 : 0;
+  }
+  case CliCommand::clearLibrary: {
     XMLDocument libraryDoc{};
-    if (libraryDoc.LoadFile(libraryFileAbs.c_str()) != XML_SUCCESS) {
-      throw std::runtime_error{
-          std::string{"error loading library file: "}
-          + XMLDocument::ErrorIDToName(libraryDoc.ErrorID())};
-    }
     const XMLElement* const libraryRoot{
-        libraryDoc.FirstChildElement("library")};
-    if (libraryRoot == nullptr) {
-      throw std::runtime_error{
-          "root element `<library>` missing in library file"};
+        loadLibraryRoot(libraryDoc, libraryFileAbs)};
+
+    const std::vector<EpubInfo> removed{clearLibrary(shareAbs)};
+    if (removed.empty()) {
+      boldColorIfTerm(stdout, redFG);
+      std::cout << "Library is empty";
+      resetBoldColorIfTerm(stdout);
+      std::cout << '\n';
+      return 0;
     }
-    printLibraryUpdate("Removed: ", greenFG, removed.value(), libraryRoot);
+    for (const EpubInfo& info : removed) {
+      printLibraryUpdate("Removed: ", greenFG, info, libraryRoot);
+    }
     return 0;
   }
   case CliCommand::list:
@@ -339,7 +414,8 @@ auto displayHelp() -> void {
   resetBoldColorIfTerm(stdout);
   printAligned("  add <file|dir>...",
                "Add .epub files (dirs searched recursively) to library");
-  printAligned("  rm, remove <id hash>", "Remove epub from library");
+  printAligned("  rm, remove <id hash>...", "Remove epubs from library");
+  printAligned("  clearlib", "Remove all epubs from library");
   printAligned("  open <id hash>", "Open TUI to read epub in library");
   printAligned("  ls, list", "List info of epubs in library");
   printAligned("  set-line-length <chars>",

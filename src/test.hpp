@@ -111,6 +111,7 @@ auto queryEpubElem() -> void;
 auto writeProgress() -> void;
 
 auto deleteFromLibrary() -> void;
+auto clearLibrary() -> void;
 
 // non-self-validating
 auto readEpubInLibrary() -> void;

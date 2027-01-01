@@ -147,6 +147,18 @@ auto setLastRead(tinyxml2::XMLDocument& libraryDoc, std::string_view id)
                                      const std::filesystem::path& shareAbs)
     -> std::expected<EpubInfo, LibraryUpdateError>;
 
+// Removes every epub from the library at `shareAbs/epubworm`. Deletes each
+// extracted epub at `shareAbs/epubworm/extracted_epubs/<id>/`, removes all
+// `<epub>` entries from `shareAbs/epubworm/library.xml`, and resets
+// `<last-read>` to a blank id.
+// Returns the removed epubs' info in library order (empty if the library was
+// already empty).
+// Throws `std::runtime_error` on library load/save failure, on missing
+// `<library>` or `<last-read>` elements, and if an `<epub>` is missing its
+// `id`.
+[[nodiscard]] auto clearLibrary(const std::filesystem::path& shareAbs)
+    -> std::vector<EpubInfo>;
+
 // Displays the epub whose `id` starts with `idPrefix` from the library at
 // `shareAbs/epubworm`, using `desiredMaxLen` as the visual line length, and
 // persists the exit progress back into `shareAbs/epubworm/library.xml`.

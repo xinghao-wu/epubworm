@@ -7,9 +7,10 @@ local -a commands
 
 commands=(
   'add:Add .epub files to the library'
-  'remove:Remove an epub from the library'
-  'rm:Remove an epub from the library'
-  'delete:Remove an epub from the library'
+  'remove:Remove epubs from the library'
+  'rm:Remove epubs from the library'
+  'delete:Remove epubs from the library'
+  'clearlib:Remove all epubs from the library'
   'list:List epubs in the library'
   'ls:List epubs in the library'
   'open:Open an epub from the library'

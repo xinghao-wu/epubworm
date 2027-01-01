@@ -44,6 +44,7 @@ auto main() -> int {
     test::queryEpubElem();
     test::writeProgress();
     test::deleteFromLibrary();
+    test::clearLibrary();
     test::getLastRead();
     test::singleInstanceLock();
     boldColorIfTerm(stdout, greenFG);

@@ -1867,6 +1867,55 @@ auto deleteFromLibrary() -> void {
   fs::remove_all(tmpShareAbs);
 }
 
+auto clearLibrary() -> void {
+  const fs::path tmpShareAbs{fs::temp_directory_path()
+                             / "epubworm_test_clearLibrary"};
+  fs::remove_all(tmpShareAbs);
+  fs::create_directories(tmpShareAbs);
+
+  const fs::path libraryFileAbs{tmpShareAbs / "epubworm/library.xml"};
+  ::initLibrary(libraryFileAbs);
+
+  assert(::clearLibrary(tmpShareAbs).empty());
+
+  assert(::addToLibrary(epubsAbs / "metadata_paths.epub", tmpShareAbs)
+             .has_value());
+  assert(::addToLibrary(epubsAbs / "nonlinear_spine.epub", tmpShareAbs)
+             .has_value());
+
+  const std::string metadataPathsID{"ded2eb033d88f30e1f790619f514e305"};
+  XMLDocument libraryBeforeClear{};
+  assert(libraryBeforeClear.LoadFile(libraryFileAbs.c_str()) == XML_SUCCESS);
+  ::setLastRead(libraryBeforeClear, metadataPathsID);
+  assert(libraryBeforeClear.SaveFile(libraryFileAbs.c_str()) == XML_SUCCESS);
+
+  const std::vector<EpubInfo> removed{::clearLibrary(tmpShareAbs)};
+  assert(removed.size() == 2);
+  assert(removed[0].id == metadataPathsID);
+  assert(removed[0].title == "The Clockwork Garden");
+  assert(removed[0].author == "Epubworm Project");
+  assert(removed[1].id.starts_with("fd87f6"));
+
+  XMLDocument libraryDoc{};
+  assert(libraryDoc.LoadFile(libraryFileAbs.c_str()) == XML_SUCCESS);
+  const XMLElement* const libraryRoot{libraryDoc.FirstChildElement("library")};
+  assert(libraryRoot != nullptr);
+  assert(libraryRoot->FirstChildElement("epub") == nullptr);
+  const XMLElement* const lastRead{libraryRoot->FirstChildElement("last-read")};
+  assert(lastRead != nullptr);
+  const char* const id{lastRead->Attribute("id")};
+  assert(id != nullptr);
+  assert(std::string_view{id}.empty());
+
+  for (const EpubInfo& info : removed) {
+    assert(!fs::exists(tmpShareAbs / "epubworm/extracted_epubs" / info.id));
+  }
+
+  assert(::clearLibrary(tmpShareAbs).empty());
+
+  fs::remove_all(tmpShareAbs);
+}
+
 auto readEpubInLibrary() -> void {
   const fs::path tmpShareAbs{fs::temp_directory_path()
                              / "epubworm_test_readEpubInLibrary"};

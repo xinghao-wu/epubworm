@@ -6,7 +6,7 @@ _epubworm()
     cur=${COMP_WORDS[COMP_CWORD]}
 
     if (( COMP_CWORD == 1 )); then
-        COMPREPLY=( $(compgen -W 'add remove rm delete list ls open set-line-length -h --help' -- "$cur") )
+        COMPREPLY=( $(compgen -W 'add remove rm delete clearlib list ls open set-line-length -h --help' -- "$cur") )
         return
     fi
 

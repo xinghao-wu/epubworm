@@ -376,6 +376,54 @@ auto deleteFromLibrary(std::string_view idPrefix, const fs::path& shareAbs)
   return info;
 }
 
+auto clearLibrary(const fs::path& shareAbs) -> std::vector<EpubInfo> {
+  const fs::path libraryFileAbs{shareAbs / "epubworm/library.xml"};
+  XMLDocument libraryDoc{};
+  if (libraryDoc.LoadFile(libraryFileAbs.c_str()) != XML_SUCCESS) {
+    throw std::runtime_error{
+        std::string{"error loading library file: "}
+        + XMLDocument::ErrorIDToName(libraryDoc.ErrorID())};
+  }
+
+  XMLElement* const libraryRoot{libraryDoc.FirstChildElement("library")};
+  if (libraryRoot == nullptr) {
+    throw std::runtime_error{
+        "root element `<library>` missing in library file"};
+  }
+
+  XMLElement* const lastRead{libraryRoot->FirstChildElement("last-read")};
+  if (lastRead == nullptr) {
+    throw std::runtime_error{"`<last-read>` element missing in library file"};
+  }
+
+  std::vector<EpubInfo> removed{};
+  for (XMLElement* epub{libraryRoot->FirstChildElement("epub")};
+       epub != nullptr; epub = epub->NextSiblingElement("epub")) {
+    const char* const id{epub->Attribute("id")};
+    if (id == nullptr) {
+      throw std::runtime_error{"`<epub>` element missing `id` attribute"};
+    }
+    removed.emplace_back(getEpubInfo(id, shareAbs));
+  }
+
+  for (const EpubInfo& info : removed) {
+    fs::remove_all(shareAbs / "epubworm/extracted_epubs" / info.id);
+  }
+
+  while (XMLElement* const epub{libraryRoot->FirstChildElement("epub")}) {
+    libraryRoot->DeleteChild(epub);
+  }
+  lastRead->SetAttribute("id", "");
+
+  if (libraryDoc.SaveFile(libraryFileAbs.c_str()) != XML_SUCCESS) {
+    throw std::runtime_error{
+        std::string{"error saving library file: "}
+        + XMLDocument::ErrorIDToName(libraryDoc.ErrorID())};
+  }
+
+  return removed;
+}
+
 auto readEpubInLibrary(std::string_view idPrefix, const fs::path& shareAbs,
                        int desiredMaxLen) -> bool {
   const fs::path libraryFileAbs{shareAbs / "epubworm/library.xml"};
