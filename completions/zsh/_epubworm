@@ -27,7 +27,7 @@ case $state in
     ;;
   argument)
     if [[ $line[1] == add ]]; then
-      _files -g '*.(epub|EPUB)(-.)'
+      _files -g '*.epub(-.)'
     fi
     ;;
 esac

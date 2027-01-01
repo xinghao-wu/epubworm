@@ -92,6 +92,13 @@ auto displayDuplicateEpub(std::string_view filePath) -> void {
   std::cout << filePath << '\n';
 }
 
+auto displayNoEpubsInDir(std::string_view dirPath) -> void {
+  boldColorIfTerm(stdout, redFG);
+  std::cout << "No epubs found in directory: ";
+  resetBoldColorIfTerm(stdout);
+  std::cout << dirPath << '\n';
+}
+
 auto parseCommand(int argc, char** argv) -> CliCommand {
   if (argc <= 1) {
     return CliCommand::none;
@@ -202,17 +209,26 @@ auto dispatchCli(int argc, char** argv) -> int {
     return 0;
   }
   case CliCommand::add: {
-    std::vector<std::expected<EpubInfo, LibraryUpdateError>> results{};
-    results.reserve(static_cast<std::size_t>(argc - 2));
-    std::exception_ptr addError{};
+    std::vector<fs::path> targets{};
     for (int i{2}; i < argc; ++i) {
+      const std::vector<fs::path> epubPaths{collectEpubPaths(argv[i])};
+      if (epubPaths.empty()) {
+        displayNoEpubsInDir(argv[i]);
+      }
+      targets.insert(targets.end(), epubPaths.begin(), epubPaths.end());
+    }
+
+    std::vector<std::expected<EpubInfo, LibraryUpdateError>> results{};
+    results.reserve(targets.size());
+    std::exception_ptr addError{};
+    for (const fs::path& target : targets) {
       try {
         boldColorIfTerm(stdout, lightGrayFG);
         std::cout << "Processing: ";
         resetBoldColorIfTerm(stdout);
-        std::cout << argv[i] << '\n';
+        std::cout << target.string() << '\n';
 
-        results.emplace_back(addToLibrary(argv[i], shareAbs));
+        results.emplace_back(addToLibrary(target, shareAbs));
       }
       catch (...) {
         addError = std::current_exception();
@@ -233,15 +249,13 @@ auto dispatchCli(int argc, char** argv) -> int {
           "root element `<library>` missing in library file"};
     }
 
-    int argIndex{2};
-    for (const auto& result : results) {
-      if (!result.has_value()) {
-        displayDuplicateEpub(argv[argIndex]);
+    for (std::size_t i{0}; i < results.size(); ++i) {
+      if (!results[i].has_value()) {
+        displayDuplicateEpub(targets[i].string());
       }
       else {
-        printLibraryUpdate("Added: ", greenFG, result.value(), libraryRoot);
+        printLibraryUpdate("Added: ", greenFG, results[i].value(), libraryRoot);
       }
-      ++argIndex;
     }
     if (addError != nullptr) {
       std::rethrow_exception(addError);
@@ -323,7 +337,8 @@ auto displayHelp() -> void {
   boldColorIfTerm(stdout, yellowFG);
   std::cout << "Commands:\n";
   resetBoldColorIfTerm(stdout);
-  printAligned("  add <file>...", "Add .epub files to library");
+  printAligned("  add <file|dir>...",
+               "Add .epub files (dirs searched recursively) to library");
   printAligned("  rm, remove <id hash>", "Remove epub from library");
   printAligned("  open <id hash>", "Open TUI to read epub in library");
   printAligned("  ls, list", "List info of epubs in library");

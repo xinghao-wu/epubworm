@@ -102,6 +102,8 @@ auto findEpubById() -> void;
 
 auto getUnambiguousEpubIdPrefix() -> void;
 
+auto collectEpubPaths() -> void;
+
 auto addToLibrary() -> void;
 
 auto queryEpubElem() -> void;

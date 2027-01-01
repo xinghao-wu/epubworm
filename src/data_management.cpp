@@ -265,6 +265,22 @@ auto getLastRead(const XMLDocument& libraryDoc) -> std::string {
   return id;
 }
 
+auto collectEpubPaths(const fs::path& path) -> std::vector<fs::path> {
+  if (!fs::is_directory(path)) {
+    return {path};
+  }
+
+  std::vector<fs::path> epubPaths{};
+  for (const fs::directory_entry& entry : fs::recursive_directory_iterator{
+           path, fs::directory_options::skip_permission_denied}) {
+    if (entry.is_regular_file() && entry.path().extension() == ".epub") {
+      epubPaths.push_back(entry.path());
+    }
+  }
+  std::ranges::sort(epubPaths);
+  return epubPaths;
+}
+
 auto addToLibrary(const fs::path& zippedEpubAbs, const fs::path& shareAbs)
     -> std::expected<EpubInfo, LibraryUpdateError> {
   const std::string id{getTruncatedSHA256Sum(zippedEpubAbs)};

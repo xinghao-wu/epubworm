@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 struct ConfOpts {
   int lineLength{55};
@@ -112,6 +113,14 @@ auto setLastRead(tinyxml2::XMLDocument& libraryDoc, std::string_view id)
 // or if `<last-read>` is missing its `id` attribute.
 [[nodiscard]] auto getLastRead(const tinyxml2::XMLDocument& libraryDoc)
     -> std::string;
+
+// Returns the `.epub` paths to add for an `add` command argument.
+// If `path` is a directory, it is traversed recursively (without following
+// symlinked directories) and the regular files with a `.epub` extension found
+// are returned in sorted order. Otherwise, `{path}` is returned unchanged.
+// Throws `std::filesystem::filesystem_error` on traversal failure.
+[[nodiscard]] auto collectEpubPaths(const std::filesystem::path& path)
+    -> std::vector<std::filesystem::path>;
 
 // Adds `zippedEpubAbs` to the library at `shareAbs/epubworm`.
 // Computes the id hash, checks if already present, and if not, extracts the

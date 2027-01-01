@@ -39,6 +39,7 @@ auto main() -> int {
     test::getTruncatedSHA256Sum();
     test::findEpubById();
     test::getUnambiguousEpubIdPrefix();
+    test::collectEpubPaths();
     test::addToLibrary();
     test::queryEpubElem();
     test::writeProgress();

@@ -173,14 +173,8 @@ To update, `git pull` any changes and run the install command again.
 # Quickstart
 ```
 epubworm -h
-epubworm add <file>...
+epubworm add <file|dir>...
 epubworm open <id hash>
-```
-
-Tip: Since `epubworm add` accepts multiple arguments, file globbing can be used to quickly add all your books to Epubworm's library.
-```bash
-shopt -s globstar   # Enables globbing on bash, not necessary if you're using zsh or fish
-epubworm add books_parent_dir/**/*.epub
 ```
 
 # Image Support

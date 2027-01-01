@@ -1571,6 +1571,44 @@ auto getUnambiguousEpubIdPrefix() -> void {
   assert(::getUnambiguousEpubIdPrefix(libraryRoot, idC) == "fedc");
 }
 
+auto collectEpubPaths() -> void {
+  const std::vector<fs::path> fixtureEpubs{::collectEpubPaths(epubsAbs)};
+  const std::vector<fs::path> expectedFixtureEpubs{
+      epubsAbs / "css_classes.epub", epubsAbs / "image_elements.epub",
+      epubsAbs / "metadata_paths.epub", epubsAbs / "nested_navigation.epub",
+      epubsAbs / "nonlinear_spine.epub"};
+  assert(fixtureEpubs == expectedFixtureEpubs);
+
+  const fs::path filePath{epubsAbs / "metadata_paths.epub"};
+  assert(::collectEpubPaths(filePath) == std::vector<fs::path>{filePath});
+  const fs::path missingPath{epubsAbs / "missing.epub"};
+  assert(::collectEpubPaths(missingPath) == std::vector<fs::path>{missingPath});
+
+  const fs::path tmpDirAbs{fs::temp_directory_path()
+                           / "epubworm_test_collectEpubPaths"};
+  fs::remove_all(tmpDirAbs);
+  fs::create_directories(tmpDirAbs / "a/b");
+  fs::create_directories(tmpDirAbs / "empty");
+  fs::create_directories(tmpDirAbs / "linked");
+  fs::create_directories(tmpDirAbs / "dir.epub");
+  fs::copy_file(filePath, tmpDirAbs / "top.epub");
+  fs::copy_file(filePath, tmpDirAbs / "a/b/nested.epub");
+  fs::copy_file(filePath, tmpDirAbs / "a/upper.EPUB");
+  fs::copy_file(filePath, tmpDirAbs / "linked/linked.epub");
+  std::ofstream{tmpDirAbs / "a/notes.txt"} << "not an epub";
+  fs::create_directory_symlink(tmpDirAbs / "linked", tmpDirAbs / "a/symlink");
+
+  const std::vector<fs::path> expectedTmpEpubs{tmpDirAbs / "a/b/nested.epub",
+                                               tmpDirAbs / "linked/linked.epub",
+                                               tmpDirAbs / "top.epub"};
+  assert(::collectEpubPaths(tmpDirAbs) == expectedTmpEpubs);
+  assert(::collectEpubPaths(tmpDirAbs / "a")
+         == std::vector<fs::path>{tmpDirAbs / "a/b/nested.epub"});
+  assert(::collectEpubPaths(tmpDirAbs / "empty").empty());
+
+  fs::remove_all(tmpDirAbs);
+}
+
 auto addToLibrary() -> void {
   const fs::path tmpShareAbs{fs::temp_directory_path()
                              / "epubworm_test_addToLibrary"};
