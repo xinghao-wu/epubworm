@@ -8,11 +8,13 @@
 #include "tui.hpp"
 #include <array>
 #include <cassert>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <iostream>
 #include <iterator>
 #include <sstream>
@@ -38,6 +40,26 @@ const fs::path nestedNavigationRootAbs{epubsAbs / "nested_navigation"};
 const fs::path cssClassesRootAbs{epubsAbs / "css_classes"};
 
 const fs::path testOutputsAbs{projectRootAbs / "test_outputs"};
+
+namespace {
+auto assertThrowsRuntimeError(const std::invocable auto& func,
+                              std::string_view message) -> void {
+  try {
+    func();
+    assert(false);
+  }
+  catch (const std::runtime_error& e) {
+    assert(std::string_view{e.what()} == message);
+  }
+}
+
+auto writeFile(const fs::path& fileAbs, std::string_view content) -> void {
+  fs::create_directories(fileAbs.parent_path());
+  std::ofstream file{fileAbs, std::ios::binary | std::ios::trunc};
+  assert(file.is_open());
+  file << content;
+}
+} // namespace
 
 auto singleInstanceLock() -> void {
   const fs::path tmpLockAbs{fs::temp_directory_path()
@@ -113,6 +135,29 @@ auto getOPFRel() -> void {
   assert(::getOPFRel(nonlinearSpineRootAbs) == "OEBPS/content.opf");
   assert(::getOPFRel(imageElementsRootAbs) == "content.opf");
   assert(::getOPFRel(nestedNavigationRootAbs) == "Book/package.opf");
+
+  const fs::path tmpEpubRootAbs{fs::temp_directory_path()
+                                / "epubworm_test_getOPFRel"};
+  fs::remove_all(tmpEpubRootAbs);
+  const fs::path containerAbs{tmpEpubRootAbs / "META-INF/container.xml"};
+  constexpr std::array<std::pair<std::string_view, std::string_view>, 4>
+      malformedContainers{{
+          {"<notcontainer/>",
+           "malformed epub: `<container>` element missing in container file"},
+          {"<container/>",
+           "malformed epub: `<rootfiles>` element missing in container file"},
+          {"<container><rootfiles/></container>",
+           "malformed epub: `<rootfile>` element missing in container file"},
+          {"<container><rootfiles><rootfile/></rootfiles></container>",
+           "malformed epub: `<rootfile>` element's `full-path` attribute "
+           "missing in container file"},
+      }};
+  for (const auto& [container, message] : malformedContainers) {
+    writeFile(containerAbs, container);
+    assertThrowsRuntimeError(
+        [&]() -> void { (void)::getOPFRel(tmpEpubRootAbs); }, message);
+  }
+  fs::remove_all(tmpEpubRootAbs);
 }
 
 auto getMetadata() -> void {
@@ -133,6 +178,18 @@ auto getMetadata() -> void {
       std::string_view{
           nonlinearSpineMetadata->FirstChildElement("dc:publisher")->GetText()}
       == "Nested Fixture Press");
+
+  XMLDocument noPackage{};
+  assert(noPackage.Parse("<notpackage/>") == XML_SUCCESS);
+  assertThrowsRuntimeError(
+      [&]() -> void { (void)::getMetadata(noPackage); },
+      "malformed epub: `<package>` element missing in package file");
+
+  XMLDocument noMetadata{};
+  assert(noMetadata.Parse("<package/>") == XML_SUCCESS);
+  assertThrowsRuntimeError(
+      [&]() -> void { (void)::getMetadata(noMetadata); },
+      "malformed epub: `<metadata>` element missing in package file");
 }
 
 auto getTitle() -> void {
@@ -148,6 +205,19 @@ auto getTitle() -> void {
 
   assert(::getTitle(metadataPathsMetadata) == "The Clockwork Garden");
   assert(::getTitle(imageElementsMetadata) == "Illustrated Signals");
+
+  XMLDocument noTitle{};
+  assert(noTitle.Parse("<package><metadata/></package>") == XML_SUCCESS);
+  assertThrowsRuntimeError(
+      [&]() -> void { (void)::getTitle(::getMetadata(noTitle)); },
+      "malformed epub: `<dc:title>` element missing in package file");
+
+  XMLDocument emptyTitle{};
+  assert(emptyTitle.Parse("<package><metadata><dc:title/></metadata></package>")
+         == XML_SUCCESS);
+  assertThrowsRuntimeError(
+      [&]() -> void { (void)::getTitle(::getMetadata(emptyTitle)); },
+      "malformed epub: `<dc:title>` element's text missing in package file");
 }
 
 auto getAuthor() -> void {
@@ -417,6 +487,44 @@ auto getSpine() -> void {
   assert(nonlinearSpineSpine[1] == "Text/cover.xhtml");
   assert(nonlinearSpineSpine[2] == "Text/intro.xhtml");
   assert(nonlinearSpineSpine[3] == "Text/chapter.xhtml");
+
+  constexpr std::string_view validManifest{
+      "<manifest><item id='ncx' href='toc.ncx'/>"
+      "<item id='c1' href='c1.xhtml'/></manifest>"};
+  const std::array<std::pair<std::string, std::string_view>, 9> malformedOPFs{{
+      {"<notpackage/>",
+       "malformed epub: `<package>` element missing in package file"},
+      {"<package>" + std::string{validManifest} + "</package>",
+       "malformed epub: `<spine>` element missing in package file"},
+      {"<package><spine toc='ncx'/></package>",
+       "malformed epub: `<manifest>` element missing in package file"},
+      {"<package><spine/>" + std::string{validManifest} + "</package>",
+       "malformed epub: `<spine>` element's `toc` attribute missing in "
+       "package file"},
+      {"<package><spine toc='ncx'/>"
+       "<manifest><item href='toc.ncx'/></manifest></package>",
+       "malformed epub: `<item>` element's `id` attribute missing in "
+       "package file"},
+      {"<package><spine toc='ncx'/>"
+       "<manifest><item id='ncx'/></manifest></package>",
+       "malformed epub: `<item>` element's `href` attribute missing in "
+       "package file"},
+      {"<package><spine toc='ncx'><itemref/></spine>"
+           + std::string{validManifest} + "</package>",
+       "malformed epub: `<itemref>` element's `idref` attribute missing in "
+       "package file"},
+      {"<package><spine toc='ncx'/>" + std::string{validManifest}
+           + "</package>",
+       "malformed epub: linear `<itemref>` element missing in package file"},
+      {"<package><spine toc='ncx'><itemref idref='c1' linear='no'/></spine>"
+           + std::string{validManifest} + "</package>",
+       "malformed epub: linear `<itemref>` element missing in package file"},
+  }};
+  for (const auto& [opfSource, message] : malformedOPFs) {
+    XMLDocument opf{};
+    assert(opf.Parse(opfSource.c_str()) == XML_SUCCESS);
+    assertThrowsRuntimeError([&]() -> void { (void)::getSpine(opf); }, message);
+  }
 }
 
 auto getTOC() -> void {
@@ -447,6 +555,94 @@ auto getTOC() -> void {
   assert(nestedNavigationTOC[1].second == "Text/two.xhtml");
   assert(nestedNavigationTOC[2].first == "        Third Branch");
   assert(nestedNavigationTOC[2].second == "Text/three.xhtml");
+
+  constexpr std::array<std::pair<std::string_view, std::string_view>, 5>
+      malformedNavMaps{{
+          {"<navMap><navPoint><content src='a.xhtml'/></navPoint></navMap>",
+           "malformed epub: `<navLabel>` element missing in TOC file"},
+          {"<navMap><navPoint><navLabel/><content src='a.xhtml'/></navPoint>"
+           "</navMap>",
+           "malformed epub: `<text>` element missing in TOC file"},
+          {"<navMap><navPoint><navLabel><text/></navLabel>"
+           "<content src='a.xhtml'/></navPoint></navMap>",
+           "malformed epub: `<text>` element's text missing in TOC file"},
+          {"<navMap><navPoint><navLabel><text>A</text></navLabel></navPoint>"
+           "</navMap>",
+           "malformed epub: `<content>` element missing in TOC file"},
+          {"<navMap><navPoint><navLabel><text>A</text></navLabel><content/>"
+           "</navPoint></navMap>",
+           "malformed epub: `<content>` element's `src` attribute missing in "
+           "TOC file"},
+      }};
+  for (const auto& [navMapSource, message] : malformedNavMaps) {
+    XMLDocument navMap{};
+    assert(navMap.Parse(navMapSource.data(), navMapSource.size())
+           == XML_SUCCESS);
+    TocData tocData{};
+    assertThrowsRuntimeError(
+        [&]() -> void {
+          ::collectNavPoints(navMap.FirstChildElement("navMap"), tocData);
+        },
+        message);
+  }
+
+  const fs::path tmpTocAbs{fs::temp_directory_path()
+                           / "epubworm_test_getTOC/toc.ncx"};
+  fs::remove_all(tmpTocAbs.parent_path());
+  constexpr std::array<std::pair<std::string_view, std::string_view>, 3>
+      malformedTOCs{{
+          {"<notncx/>", "malformed epub: `<ncx>` element missing in TOC file"},
+          {"<ncx/>", "malformed epub: `<navMap>` element missing in TOC file"},
+          {"<ncx><navMap/></ncx>",
+           "malformed epub: `<navPoint>` element missing in TOC file"},
+      }};
+  for (const auto& [toc, message] : malformedTOCs) {
+    writeFile(tmpTocAbs, toc);
+    assertThrowsRuntimeError([&]() -> void { (void)::getTOC(tmpTocAbs); },
+                             message);
+  }
+  fs::remove_all(tmpTocAbs.parent_path());
+}
+
+auto malformedChapter() -> void {
+  const fs::path tmpChapterAbs{fs::temp_directory_path()
+                               / "epubworm_test_malformedChapter/c1.xhtml"};
+  fs::remove_all(tmpChapterAbs.parent_path());
+  constexpr std::array<std::pair<std::string_view, std::string_view>, 2>
+      malformedChapters{{
+          {"<nothtml/>",
+           "malformed epub: `<html>` element missing in chapter file"},
+          {"<html><head/></html>",
+           "malformed epub: `<body>` element missing in chapter file"},
+      }};
+  for (const auto& [chapter, message] : malformedChapters) {
+    writeFile(tmpChapterAbs, chapter);
+    std::string out{};
+    assertThrowsRuntimeError(
+        [&]() -> void { ::parseChapter(tmpChapterAbs, out); }, message);
+  }
+  fs::remove_all(tmpChapterAbs.parent_path());
+
+  constexpr std::array<std::pair<std::string_view, std::string_view>, 2>
+      malformedImages{{
+          {"<body><img/></body>",
+           "malformed epub: `<img>` element's `src` attribute missing in "
+           "chapter file"},
+          {"<body><image/></body>",
+           "malformed epub: `<image>` element's `xlink:href` attribute "
+           "missing in chapter file"},
+      }};
+  for (const auto& [body, message] : malformedImages) {
+    XMLDocument chapter{};
+    assert(chapter.Parse(body.data(), body.size()) == XML_SUCCESS);
+    std::string out{};
+    assertThrowsRuntimeError(
+        [&]() -> void {
+          ::parseContentElem(chapter.FirstChildElement("body"), out,
+                             tmpChapterAbs);
+        },
+        message);
+  }
 }
 
 auto parseChapter() -> void {
@@ -1657,6 +1853,39 @@ auto addToLibrary() -> void {
       ::addToLibrary(epubsAbs / "metadata_paths.epub", tmpShareAbs)};
   assert(!duplicate.has_value());
   assert(duplicate.error() == LibraryUpdateError::alreadyInLibrary);
+
+  // Zipped epub whose package file's `<metadata>` lacks `<dc:title>`.
+  constexpr std::string_view malformedEpubEncoded{
+      "UEsDBBQAAAAAAAAAIV5vYassFAAAABQAAAAIAAAAbWltZXR5cGVhcHBsaWNhdGlv"
+      "bi9lcHViK3ppcFBLAwQUAAAACAAAACFeZhl/xDgAAABRAAAAFgAAAE1FVEEtSU5G"
+      "L2NvbnRhaW5lci54bWyzSc7PK0nMzEstsrMpys8vScvMSS1GMBXSSnNydAsSSzJs"
+      "lUAqU/NK9PIL0pT07Wz0kZTrI0wBAFBLAwQUAAAACAAAACFeVemwuBoAAAAoAAAA"
+      "CwAAAGNvbnRlbnQub3BmsylITM5OTE+1s8lNLUlMSSxJtLPRR2LCpAFQSwECFAMU"
+      "AAAAAAAAACFeb2GrLBQAAAAUAAAACAAAAAAAAAAAAAAAgAEAAAAAbWltZXR5cGVQ"
+      "SwECFAMUAAAACAAAACFeZhl/xDgAAABRAAAAFgAAAAAAAAAAAAAAgAE6AAAATUVU"
+      "QS1JTkYvY29udGFpbmVyLnhtbFBLAQIUAxQAAAAIAAAAIV5V6bC4GgAAACgAAAAL"
+      "AAAAAAAAAAAAAACAAaYAAABjb250ZW50Lm9wZlBLBQYAAAAAAwADALMAAADpAAAA"
+      "AAA="};
+  const fs::path malformedEpubAbs{tmpShareAbs / "malformed.epub"};
+  writeFile(malformedEpubAbs, base64::from_base64(malformedEpubEncoded));
+  const std::string malformedId{::getTruncatedSHA256Sum(malformedEpubAbs)};
+  assertThrowsRuntimeError(
+      [&]() -> void {
+        std::ignore = ::addToLibrary(malformedEpubAbs, tmpShareAbs);
+      },
+      "malformed epub: `<dc:title>` element missing in package file");
+  assert(!fs::exists(tmpShareAbs / "epubworm/extracted_epubs" / malformedId));
+
+  XMLDocument afterMalformed{};
+  assert(afterMalformed.LoadFile(libraryFileAbs.c_str()) == XML_SUCCESS);
+  const XMLElement* const afterMalformedRoot{
+      afterMalformed.FirstChildElement("library")};
+  assert(afterMalformedRoot != nullptr);
+  const XMLElement* const onlyEpub{
+      afterMalformedRoot->FirstChildElement("epub")};
+  assert(onlyEpub != nullptr);
+  assert(std::string_view{onlyEpub->Attribute("id")} == metadataPathsId);
+  assert(onlyEpub->NextSiblingElement("epub") == nullptr);
 
   fs::remove_all(tmpShareAbs);
 }

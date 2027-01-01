@@ -33,6 +33,9 @@ auto getSpine() -> void;
 // Also exercises `collectNavPoints()`.
 auto getTOC() -> void;
 
+// Exercises `parseChapter()` and `parseContentElem()` on malformed chapters.
+auto malformedChapter() -> void;
+
 // TODO: Make this self-validating.
 // non-self-validating
 // Also exercises `parseContentElem()`.

@@ -307,8 +307,15 @@ auto addToLibrary(const fs::path& zippedEpubAbs, const fs::path& shareAbs)
   // Extract epub to its directory.
   const fs::path extractDest{shareAbs / "epubworm/extracted_epubs" / id};
   fs::create_directories(extractDest);
-  unzip(zippedEpubAbs, extractDest);
-  EpubInfo info{getEpubInfo(id, shareAbs)};
+  EpubInfo info{};
+  try {
+    unzip(zippedEpubAbs, extractDest);
+    info = getEpubInfo(id, shareAbs);
+  }
+  catch (...) {
+    fs::remove_all(extractDest);
+    throw;
+  }
 
   // Add new `<epub>` entry.
   XMLElement* const epubElem{libraryDoc.NewElement("epub")};

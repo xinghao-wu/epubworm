@@ -326,6 +326,47 @@ auto parseContentElemImpl(const XMLElement* parent, std::string& out,
                           const Stylesheet& stylesheet,
                           TextAlignment inheritedAlignment, TextStyle style,
                           bool insideTableCell) -> void;
+
+constexpr std::string_view containerFile{"container file"};
+constexpr std::string_view packageFile{"package file"};
+constexpr std::string_view tocFile{"TOC file"};
+constexpr std::string_view chapterFile{"chapter file"};
+
+[[noreturn]] auto throwMalformed(std::string_view missing,
+                                 std::string_view source) -> void {
+  throw std::runtime_error{"malformed epub: " + std::string{missing}
+                           + " missing in " + std::string{source}};
+}
+
+auto requireChildElement(const XMLNode* parent, const char* name,
+                         std::string_view source) -> const XMLElement* {
+  const XMLElement* const child{parent->FirstChildElement(name)};
+  if (child == nullptr) {
+    throwMalformed("`<" + std::string{name} + ">` element", source);
+  }
+  return child;
+}
+
+auto requireAttribute(const XMLElement* elem, const char* name,
+                      std::string_view source) -> const char* {
+  const char* const value{elem->Attribute(name)};
+  if (value == nullptr) {
+    throwMalformed("`<" + std::string{elem->Name()} + ">` element's `"
+                       + std::string{name} + "` attribute",
+                   source);
+  }
+  return value;
+}
+
+auto requireText(const XMLElement* elem, std::string_view source) -> const
+    char* {
+  const char* const text{elem->GetText()};
+  if (text == nullptr) {
+    throwMalformed("`<" + std::string{elem->Name()} + ">` element's text",
+                   source);
+  }
+  return text;
+}
 } // namespace
 
 auto getOPFRel(const fs::path& epubRootAbs) -> fs::path {
@@ -338,18 +379,24 @@ auto getOPFRel(const fs::path& epubRootAbs) -> fs::path {
     throw std::runtime_error{container.ErrorStr()};
   }
 
-  return container.FirstChildElement("container")
-      ->FirstChildElement("rootfiles")
-      ->FirstChildElement("rootfile")
-      ->Attribute("full-path");
+  const XMLElement* const containerElem{
+      requireChildElement(&container, "container", containerFile)};
+  const XMLElement* const rootfiles{
+      requireChildElement(containerElem, "rootfiles", containerFile)};
+  const XMLElement* const rootfile{
+      requireChildElement(rootfiles, "rootfile", containerFile)};
+  return requireAttribute(rootfile, "full-path", containerFile);
 }
 
 auto getMetadata(const XMLDocument& opf) -> const XMLElement* {
-  return opf.FirstChildElement("package")->FirstChildElement("metadata");
+  const XMLElement* const package{
+      requireChildElement(&opf, "package", packageFile)};
+  return requireChildElement(package, "metadata", packageFile);
 }
 
 auto getTitle(const XMLElement* metadata) -> std::string {
-  return metadata->FirstChildElement("dc:title")->GetText();
+  return requireText(requireChildElement(metadata, "dc:title", packageFile),
+                     packageFile);
 }
 
 auto getAuthor(const XMLElement* metadata) -> std::string {
@@ -373,8 +420,8 @@ auto getHrefFromID(const XMLElement* manifest, std::string_view id) -> const
     char* {
   for (const XMLElement* item{manifest->FirstChildElement("item")};
        item != nullptr; item = item->NextSiblingElement("item")) {
-    if (item->Attribute("id") == id) {
-      return item->Attribute("href");
+    if (requireAttribute(item, "id", packageFile) == id) {
+      return requireAttribute(item, "href", packageFile);
     }
   }
   throw std::runtime_error{"element matching provided `<spine>` ID not "
@@ -382,13 +429,15 @@ auto getHrefFromID(const XMLElement* manifest, std::string_view id) -> const
 }
 
 auto getSpine(const XMLDocument& opf) -> std::vector<fs::path> {
-  const XMLElement* spine{
-      opf.FirstChildElement("package")->FirstChildElement("spine")};
-  const XMLElement* manifest{
-      opf.FirstChildElement("package")->FirstChildElement("manifest")};
+  const XMLElement* const package{
+      requireChildElement(&opf, "package", packageFile)};
+  const XMLElement* const spine{
+      requireChildElement(package, "spine", packageFile)};
+  const XMLElement* const manifest{
+      requireChildElement(package, "manifest", packageFile)};
   std::vector<fs::path> result{};
 
-  const char* tocID{spine->Attribute("toc")};
+  const char* tocID{requireAttribute(spine, "toc", packageFile)};
   std::string tocHref{getHrefFromID(manifest, tocID)};
   decodePercentEncoding(tocHref);
   result.emplace_back(tocHref);
@@ -396,7 +445,7 @@ auto getSpine(const XMLDocument& opf) -> std::vector<fs::path> {
   for (const XMLElement* itemref{spine->FirstChildElement("itemref")};
        itemref != nullptr; itemref = itemref->NextSiblingElement("itemref")) {
 
-    const char* idref{itemref->Attribute("idref")};
+    const char* idref{requireAttribute(itemref, "idref", packageFile)};
     std::string href{getHrefFromID(manifest, idref)};
     decodePercentEncoding(href);
 
@@ -408,6 +457,10 @@ auto getSpine(const XMLDocument& opf) -> std::vector<fs::path> {
     result.emplace_back(href);
   }
 
+  if (result.size() == 1) {
+    throwMalformed("linear `<itemref>` element", packageFile);
+  }
+
   return result;
 }
 
@@ -417,12 +470,13 @@ auto collectNavPoints(const XMLElement* parent, TocData& tocData,
        navPoint != nullptr;
        navPoint = navPoint->NextSiblingElement("navPoint")) {
 
-    const char* name{navPoint->FirstChildElement("navLabel")
-                         ->FirstChildElement("text")
-                         ->GetText()};
+    const XMLElement* const navLabel{
+        requireChildElement(navPoint, "navLabel", tocFile)};
+    const char* name{
+        requireText(requireChildElement(navLabel, "text", tocFile), tocFile)};
 
-    std::string srcFilePathRel{
-        navPoint->FirstChildElement("content")->Attribute("src")};
+    std::string srcFilePathRel{requireAttribute(
+        requireChildElement(navPoint, "content", tocFile), "src", tocFile)};
     decodePercentEncoding(srcFilePathRel);
     if (srcFilePathRel.contains('#')) {
       srcFilePathRel.resize(srcFilePathRel.find('#'));
@@ -447,11 +501,15 @@ auto getTOC(const fs::path& tocAbs) -> TocData {
     throw std::runtime_error{toc.ErrorStr()};
   }
 
-  const XMLElement* navMap{
-      toc.FirstChildElement("ncx")->FirstChildElement("navMap")};
+  const XMLElement* const navMap{requireChildElement(
+      requireChildElement(&toc, "ncx", tocFile), "navMap", tocFile)};
 
   TocData result{};
   collectNavPoints(navMap, result);
+
+  if (result.empty()) {
+    throwMalformed("`<navPoint>` element", tocFile);
+  }
 
   return result;
 }
@@ -615,7 +673,9 @@ auto parseContentElemImpl(const XMLElement* parent, std::string& out,
         const std::string imgAttributeName{(name == "image") ? "xlink:href"
                                                              : "src"};
         std::string imgPathAbs{chapterAbs.parent_path()
-                               / childElem->Attribute(imgAttributeName.data())};
+                               / requireAttribute(childElem,
+                                                  imgAttributeName.data(),
+                                                  chapterFile)};
         decodePercentEncoding(imgPathAbs);
 
         const std::size_t imageBegin{out.size()};
@@ -731,8 +791,9 @@ auto parseChapter(const fs::path& chapterAbs, std::string& out) -> void {
     throw std::runtime_error{chapter.ErrorStr()};
   }
 
-  const XMLElement* const html{chapter.FirstChildElement("html")};
-  const XMLElement* const body{html->FirstChildElement("body")};
+  const XMLElement* const html{
+      requireChildElement(&chapter, "html", chapterFile)};
+  const XMLElement* const body{requireChildElement(html, "body", chapterFile)};
   const Stylesheet stylesheet{
       loadChapterStylesheet(html->FirstChildElement("head"), chapterAbs)};
 

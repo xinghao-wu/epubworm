@@ -129,7 +129,8 @@ auto setLastRead(tinyxml2::XMLDocument& libraryDoc, std::string_view id)
 // Returns the added epub's info on success, or `alreadyInLibrary` if its ID is
 // already present.
 // Throws `std::runtime_error` on library load/save failure or a missing
-// `<library>` element.
+// `<library>` element. If extraction or parsing the epub's metadata throws,
+// the extracted directory is removed before rethrowing.
 [[nodiscard]] auto addToLibrary(const std::filesystem::path& zippedEpubAbs,
                                 const std::filesystem::path& shareAbs)
     -> std::expected<EpubInfo, LibraryUpdateError>;

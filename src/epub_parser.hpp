@@ -10,22 +10,22 @@
 
 using TocData = std::vector<std::pair<std::string, std::filesystem::path>>;
 
-// Note: for all functions that traverse xml,
-// malformed or unexpected xml may cause either a null pointer to be returned,
-// or a direct null pointer dereference inside the function. The rationale
-// for omitting null pointer checks whose sole purpose is to stop a
-// null pointer dereference is that there's rarely a difference between
-// a null pointer dereference crash or an exception being thrown,
-// since encountering problematic xml is usually a fatal error anyways.
+// Note: all functions that traverse epub xml throw `std::runtime_error`
+// (message beginning with `"malformed epub: "`) when an element, attribute, or
+// element text they depend on is missing, instead of dereferencing a null
+// pointer. Pointers they return are never null.
 
 // Returns .opf file's path relative to `epubRootAbs`.
-// Throws `std::runtime_error` if epub's `container.xml` failed to be loaded.
+// Throws `std::runtime_error` if epub's `container.xml` failed to be loaded,
+// or if it lacks `<container>/<rootfiles>/<rootfile full-path>`.
 [[nodiscard]] auto getOPFRel(const std::filesystem::path& epubRootAbs)
     -> std::filesystem::path;
 
+// Throws `std::runtime_error` if `<package>/<metadata>` is missing.
 [[nodiscard]] auto getMetadata(const tinyxml2::XMLDocument& opf)
     -> const tinyxml2::XMLElement*;
 
+// Throws `std::runtime_error` if `<dc:title>` or its text is missing.
 [[nodiscard]] auto getTitle(const tinyxml2::XMLElement* metadata)
     -> std::string;
 
@@ -39,7 +39,8 @@ using TocData = std::vector<std::pair<std::string, std::filesystem::path>>;
 // returning relative file path found in that element's `href` attribute.
 // Unless an exception is thrown, the caller can safely assume the return
 // value points to a valid, null-terminated string containing a file path.
-// Throws `std::runtime_error` if no element matching `id` is found.
+// Throws `std::runtime_error` if no element matching `id` is found, or if an
+// `<item>` searched lacks an `id` attribute, or the match lacks `href`.
 [[nodiscard]] auto getHrefFromID(const tinyxml2::XMLElement* manifest,
                                  std::string_view id) -> const char*;
 
@@ -48,10 +49,15 @@ using TocData = std::vector<std::pair<std::string, std::filesystem::path>>;
 // In returned vector, the table of contents is the first element,
 // the rest follow in order of appearance.
 // Skips any elements with the attribute `linear="no"` (`nav.xhtml` usually).
+// Throws `std::runtime_error` if `<package>`, `<spine>`, `<manifest>`,
+// `<spine>`'s `toc` attribute, or an `<itemref>`'s `idref` attribute is
+// missing, or if the spine has no linear `<itemref>` elements.
 [[nodiscard]] auto getSpine(const tinyxml2::XMLDocument& opf)
     -> std::vector<std::filesystem::path>;
 
 // Recursive helper function for `getTOC()`.
+// Throws `std::runtime_error` if a `<navPoint>` lacks `<navLabel>/<text>`,
+// that text, or `<content src>`.
 auto collectNavPoints(const tinyxml2::XMLElement* parent, TocData& tocData,
                       const std::string& prefix = "") -> void;
 
@@ -64,7 +70,8 @@ auto collectNavPoints(const tinyxml2::XMLElement* parent, TocData& tocData,
 // Fragment identifiers are removed, and only the first navigation point for
 // each file is included.
 // Nested nav points' names prefixed with four spaces for each level of
-// nesting. Throws `std::runtime_error` if unable to load `tocAbs`.
+// nesting. Throws `std::runtime_error` if unable to load `tocAbs`, if
+// `<ncx>/<navMap>` is missing, or if there are no navigation points.
 [[nodiscard]] auto getTOC(const std::filesystem::path& tocAbs) -> TocData;
 
 // Parse all text and elements contained within `parent` recursively,
@@ -79,6 +86,8 @@ auto collectNavPoints(const tinyxml2::XMLElement* parent, TocData& tocData,
 // markers. Bold, italic, underline, and text alignment from `stylesheet` rules
 // and inline `style` attributes are applied to every element except headings
 // and `<hr/>`, overriding built-in tag styling and alignment heuristics.
+// Throws `std::runtime_error` if an `<img/>` lacks `src` or an `<image/>`
+// lacks `xlink:href`.
 auto parseContentElem(const tinyxml2::XMLElement* parent, std::string& out,
                       const std::filesystem::path& chapterAbs,
                       const Stylesheet& stylesheet = {}) -> void;
@@ -89,7 +98,7 @@ auto parseContentElem(const tinyxml2::XMLElement* parent, std::string& out,
 // chapter's `<head>` are applied, missing stylesheets are ignored.
 // Chapter's extraneous leading and trailing newlines, spaces, and non-breaking
 // spaces are deleted. A red foreground colored `"---\n"` is appended to
-// chapter text.
+// chapter text. Throws `std::runtime_error` if `<html>/<body>` is missing.
 auto parseChapter(const std::filesystem::path& chapterAbs, std::string& out)
     -> void;
 
